@@ -315,7 +315,7 @@ impl ShardIdent {
         let ancestor_tag = self.prefix_tag();
         let shard_tag = shard.prefix_tag();
         ancestor_tag >= shard_tag
-            && ((self.prefix ^ shard.prefix) & (self.prefix_tag_mask() << 1)) == 0
+            && ((self.prefix ^ shard.prefix) & ((!ancestor_tag + 1) << 1)) == 0
     }
 
     /// Returns `true` if the current shard is the direct parent of the specified shard.
@@ -576,4 +576,19 @@ impl<'de> serde::Deserialize<'de> for ShardIdent {
             ShardIdent::new(workchain, prefix).ok_or_else(|| Error::custom("invalid shard prefix"))
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_shards_are_not_ancestors() {
+        let left = ShardIdent::new(0, 0xe000_0000_0000_0000).unwrap();
+        let right = ShardIdent::new(0, 0x6000_0000_0000_0000).unwrap();
+        assert!(!left.is_ancestor_of(&right));
+        assert!(!right.is_ancestor_of(&left));
+        assert!(ShardIdent::BASECHAIN.is_ancestor_of(&left));
+    }
+
 }
