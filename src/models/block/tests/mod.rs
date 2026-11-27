@@ -1,10 +1,53 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::*;
 use crate::prelude::*;
 
 fn serialize_any<T: Store>(data: T) -> Cell {
     CellBuilder::build_from(data).unwrap()
+}
+
+fn extra_currency_collection(tokens: u128) -> CurrencyCollection {
+    CurrencyCollection {
+        tokens: crate::num::Tokens::new(tokens),
+        other: BTreeMap::from_iter([
+            (100, crate::num::VarUint248::new(123)),
+            (200, crate::num::VarUint248::new(456)),
+        ])
+        .try_into()
+        .unwrap(),
+    }
+}
+
+fn assert_value_flow_roundtrip(value_flow: ValueFlow) {
+    let cell = serialize_any(&value_flow);
+    assert_eq!(cell.parse::<ValueFlow>().unwrap(), value_flow);
+}
+
+#[test]
+fn value_flow_extra_currency_in_nested_fields_roundtrip() {
+    let extra = extra_currency_collection(1);
+    assert_value_flow_roundtrip(ValueFlow {
+        from_prev_block: extra.clone(),
+        minted: extra,
+        ..Default::default()
+    });
+}
+
+#[test]
+fn value_flow_extra_currency_in_fees_collected_roundtrip() {
+    assert_value_flow_roundtrip(ValueFlow {
+        fees_collected: extra_currency_collection(1),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn value_flow_extra_currency_in_burned_roundtrip() {
+    assert_value_flow_roundtrip(ValueFlow {
+        burned: extra_currency_collection(1),
+        ..Default::default()
+    });
 }
 
 fn check_block(boc: &[u8], expected_shards: Option<Vec<ShardIdent>>) -> Cell {

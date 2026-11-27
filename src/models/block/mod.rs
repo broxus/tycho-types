@@ -685,6 +685,10 @@ impl<'a> Load<'a> for ValueFlow {
             _ => return Err(Error::InvalidTag),
         };
 
+        // `cell1` is stored before any references owned by the currency
+        // collections below. Consume it first to preserve the reference cursor.
+        let slice1 = &mut ok!(slice.load_reference_as_slice());
+
         let fees_collected = ok!(CurrencyCollection::load_from(slice));
         let burned = if with_burned {
             ok!(CurrencyCollection::load_from(slice))
@@ -692,7 +696,6 @@ impl<'a> Load<'a> for ValueFlow {
             CurrencyCollection::ZERO
         };
 
-        let slice1 = &mut ok!(slice.load_reference_as_slice());
         let slice2 = &mut ok!(slice.load_reference_as_slice());
 
         Ok(Self {
