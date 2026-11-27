@@ -410,7 +410,7 @@ impl CellBuilder {
     /// Returns true if there is enough remaining capacity to fit `bits` and `refs`.
     #[inline]
     pub const fn has_capacity(&self, bits: u16, refs: u8) -> bool {
-        self.inner.bit_len + bits <= MAX_BIT_LEN
+        self.inner.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32
             && self.references.len() + refs as usize <= MAX_REF_COUNT
     }
 
@@ -452,7 +452,7 @@ impl CellBuilder {
     /// Tries to append a builder (its data and references),
     /// returning `false` if there is not enough remaining capacity.
     pub fn store_builder(&mut self, builder: &Self) -> Result<(), Error> {
-        if self.inner.bit_len + builder.inner.bit_len <= MAX_BIT_LEN
+        if self.inner.bit_len as u32 + builder.inner.bit_len as u32 <= MAX_BIT_LEN as u32
             && self.references.len() + builder.references.len() <= MAX_REF_COUNT
         {
             ok!(self.store_raw(&builder.inner.data, builder.inner.bit_len));
@@ -473,7 +473,7 @@ impl CellBuilder {
         T: AsRef<CellSlice<'a>>,
     {
         fn store_slice_impl(builder: &mut CellBuilder, value: &CellSlice<'_>) -> Result<(), Error> {
-            if builder.inner.bit_len + value.size_bits() <= MAX_BIT_LEN
+            if builder.inner.bit_len as u32 + value.size_bits() as u32 <= MAX_BIT_LEN as u32
                 && builder.references.len() + value.size_refs() as usize <= MAX_REF_COUNT
             {
                 ok!(builder.store_slice_data(value));
@@ -748,7 +748,7 @@ impl std::fmt::Debug for CellDataBuilder {
 
 macro_rules! impl_store_uint {
     ($self:ident, $value:ident, bytes: $bytes:literal, bits: $bits:literal) => {
-        if $self.bit_len + $bits <= MAX_BIT_LEN {
+        if $self.bit_len as u32 + $bits as u32 <= MAX_BIT_LEN as u32 {
             let q = ($self.bit_len / 8) as usize;
             let r = $self.bit_len % 8;
             // SAFETY: q is in range 0..=127, r is in range 0..=7
@@ -838,7 +838,7 @@ impl CellDataBuilder {
     /// Returns true if there is enough remaining capacity to fit `bits`.
     #[inline]
     pub const fn has_capacity_bits(&self, bits: u16) -> bool {
-        self.bit_len + bits <= MAX_BIT_LEN
+        self.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32
     }
 
     /// Clears all data bits and sets the size in bits to 0.
@@ -880,7 +880,7 @@ impl CellDataBuilder {
     /// Tries to store the specified number of zero bits in the cell,
     /// returning `false` if there is not enough remaining capacity.
     pub fn store_zeros(&mut self, bits: u16) -> Result<(), Error> {
-        if self.bit_len + bits <= MAX_BIT_LEN {
+        if self.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32 {
             self.bit_len += bits;
             Ok(())
         } else {
@@ -933,7 +933,7 @@ impl CellDataBuilder {
     /// Tries to store `u8` in the cell,
     /// returning `false` if there is not enough remaining capacity.
     pub fn store_u8(&mut self, value: u8) -> Result<(), Error> {
-        if self.bit_len + 8 <= MAX_BIT_LEN {
+        if self.bit_len as u32 + 8 <= MAX_BIT_LEN as u32 {
             let q = (self.bit_len / 8) as usize;
             let r = self.bit_len % 8;
             unsafe {
@@ -987,7 +987,7 @@ impl CellDataBuilder {
         T: AsRef<[u8; 32]>,
     {
         fn store_u256_impl(builder: &mut CellDataBuilder, value: &[u8; 32]) -> Result<(), Error> {
-            if builder.bit_len + 256 <= MAX_BIT_LEN {
+            if builder.bit_len as u32 + 256 <= MAX_BIT_LEN as u32 {
                 let q = (builder.bit_len / 8) as usize;
                 let r = builder.bit_len % 8;
                 unsafe {
@@ -1038,7 +1038,7 @@ impl CellDataBuilder {
             return Ok(());
         }
 
-        if self.bit_len + bits <= MAX_BIT_LEN {
+        if self.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32 {
             bits = if let Some(offset) = bits.checked_sub(8) {
                 self.bit_len += offset;
                 8
@@ -1081,7 +1081,7 @@ impl CellDataBuilder {
             return Ok(());
         }
 
-        if self.bit_len + bits <= MAX_BIT_LEN {
+        if self.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32 {
             // Store zeros if bits is greater than 64
             bits = if let Some(offset) = bits.checked_sub(64) {
                 self.bit_len += offset;
@@ -1323,7 +1323,7 @@ impl CellDataBuilder {
             value: &CellSlice<'_>,
         ) -> Result<(), Error> {
             let bits = value.size_bits();
-            if builder.bit_len + bits <= MAX_BIT_LEN {
+            if builder.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32 {
                 // SAFETY: An uninitialized `[MaybeUninit<_>; LEN]` is valid.
                 let mut slice_data =
                     unsafe { MaybeUninit::<[MaybeUninit<u8>; 128]>::uninit().assume_init() };
@@ -1364,7 +1364,7 @@ impl CellDataBuilder {
             store_raw(data, bit_len, value, bits)
         }
 
-        if self.bit_len + bits <= MAX_BIT_LEN {
+        if self.bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32 {
             let mut data = [0; 128];
             let mut bit_len = 0;
             ok!(store_raw_impl(&mut data, &mut bit_len, value, bits));
@@ -1390,8 +1390,8 @@ fn store_raw(
     value: &[u8],
     mut bits: u16,
 ) -> Result<(), Error> {
-    if *bit_len + bits <= MAX_BIT_LEN {
-        let max_bit_len = value.len().saturating_mul(8) as u16;
+    if *bit_len as u32 + bits as u32 <= MAX_BIT_LEN as u32 {
+        let max_bit_len = value.len().saturating_mul(8).min(bits as usize) as u16;
         bits = if let Some(offset) = bits.checked_sub(max_bit_len) {
             *bit_len += offset;
             max_bit_len
@@ -1728,6 +1728,25 @@ mod tests {
         target[126] = 0xf0;
         target[127] = 0x00;
         assert_eq!(builder.data, target);
+    }
+
+    #[test]
+    fn oversized_capacity_requests_do_not_wrap() {
+        let mut builder = CellBuilder::new();
+        builder.store_zeros(6).unwrap();
+        assert!(!builder.has_capacity(65530, 0));
+        assert!(!builder.inner.has_capacity_bits(65530));
+        assert_eq!(builder.inner.store_zeros(65530), Err(Error::CellOverflow));
+        assert_eq!(builder.store_raw(&[], 65530), Err(Error::CellOverflow));
+        assert_eq!(
+            builder.store_raw(&[0xff; 128], 65530),
+            Err(Error::CellOverflow)
+        );
+        assert_eq!(builder.size_bits(), 6);
+
+        let mut builder = CellBuilder::new();
+        builder.store_raw(&[0xff; 8192], 64).unwrap();
+        assert_eq!(&builder.inner.data[..8], &[0xff; 8]);
     }
 
     #[test]
