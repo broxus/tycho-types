@@ -492,7 +492,7 @@ impl<'a> Load<'a> for ShardIdent {
         let tag = 1u64 << (63 - prefix_len);
         let prefix = (prefix_without_tag & (!tag + 1)) | tag;
 
-        Ok(Self { workchain, prefix })
+        Self::new(workchain, prefix).ok_or(Error::InvalidData)
     }
 }
 
@@ -589,6 +589,20 @@ mod tests {
         assert!(!left.is_ancestor_of(&right));
         assert!(!right.is_ancestor_of(&left));
         assert!(ShardIdent::BASECHAIN.is_ancestor_of(&left));
+    }
+
+    #[test]
+    fn rejects_nonfull_masterchain_shard_on_load() -> anyhow::Result<()> {
+        let mut builder = CellBuilder::new();
+        builder.store_u8(1)?;
+        builder.store_u32(u32::MAX)?;
+        builder.store_u64(0)?;
+        let cell = builder.build()?;
+        assert_eq!(
+            ShardIdent::load_from(&mut cell.as_slice()?),
+            Err(Error::InvalidData)
+        );
+        Ok(())
     }
 
 }
