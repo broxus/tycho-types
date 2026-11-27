@@ -1,7 +1,11 @@
+#[cfg(not(feature = "tycho"))]
 use super::*;
+#[cfg(not(feature = "tycho"))]
 use crate::models::Block;
+#[cfg(not(feature = "tycho"))]
 use crate::prelude::Boc;
 
+#[cfg(not(feature = "tycho"))]
 fn check_master_state(cell: Cell) {
     let data = cell.parse::<ShardStateUnsplit>().unwrap();
     println!("data: {data:#?}");
@@ -39,12 +43,14 @@ fn check_master_state(cell: Cell) {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn prod_zerostate() {
     const BOC: &[u8] = include_bytes!("zerostate.boc");
     check_master_state(Boc::decode(BOC).unwrap());
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn new_zerostate() {
     const BOC: &[u8] = include_bytes!("new_zerostate.boc");

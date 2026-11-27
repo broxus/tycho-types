@@ -198,6 +198,7 @@ fn simple_config() {
     assert!(blockchain_config.get::<ConfigParam37>().unwrap().is_none());
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn prod_config() {
     fn check_config(data: &[u8]) {

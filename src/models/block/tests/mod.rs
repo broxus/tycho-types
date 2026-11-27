@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+#[cfg(not(feature = "tycho"))]
+use std::collections::HashMap;
 
 use super::*;
 use crate::prelude::*;
@@ -50,6 +52,7 @@ fn value_flow_extra_currency_in_burned_roundtrip() {
     });
 }
 
+#[cfg(not(feature = "tycho"))]
 fn check_block(boc: &[u8], expected_shards: Option<Vec<ShardIdent>>) -> Cell {
     let boc = Boc::decode(boc).unwrap();
     let block = boc.parse::<Block>().unwrap();
@@ -148,6 +151,7 @@ fn check_block(boc: &[u8], expected_shards: Option<Vec<ShardIdent>>) -> Cell {
     boc
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn masterchain_block() {
     check_block(
@@ -156,6 +160,7 @@ fn masterchain_block() {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn masterchain_key_block() {
     check_block(
@@ -164,6 +169,7 @@ fn masterchain_key_block() {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn masterchain_block_with_shards() {
     check_block(
@@ -176,11 +182,13 @@ fn masterchain_block_with_shards() {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn shard_block_empty() {
     check_block(include_bytes!("empty_shard_block.boc"), None);
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn shard_block_with_messages() {
     check_block(include_bytes!("simple_shard_block.boc"), None);
@@ -356,6 +364,7 @@ fn shard_ident_store_load() {
     });
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn proof_for_masterchain_block() {
     let boc = Boc::decode(include_bytes!("mc_block_proof.boc")).unwrap();
@@ -463,15 +472,7 @@ fn block_with_tycho_updates_store_load() {
             },
         })
         .unwrap(),
-        state_update: Lazy::new(&MerkleUpdate {
-            old_hash: HashBytes::ZERO,
-            new_hash: HashBytes::ZERO,
-            old_depth: 182,
-            new_depth: 182,
-            old: Cell::empty_cell(),
-            new: Cell::empty_cell(),
-        })
-        .unwrap(),
+        state_update: Lazy::new(&MerkleUpdate::default()).unwrap(),
         extra: Lazy::new(&BlockExtra {
             in_msg_description: Lazy::new(&AugDict::new()).unwrap(),
             out_msg_description: Lazy::new(&AugDict::new()).unwrap(),
@@ -492,6 +493,10 @@ fn block_with_tycho_updates_store_load() {
 
     let decoded = cell.parse::<Block>().unwrap();
     assert_eq!(decoded, block);
+    assert_eq!(
+        decoded.load_state_update().unwrap(),
+        MerkleUpdate::default()
+    );
 
     assert_eq!(decoded.out_msg_queue_updates, OutMsgQueueUpdates {
         diff_hash: HashBytes::ZERO,
