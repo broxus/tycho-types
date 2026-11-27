@@ -391,7 +391,240 @@ fn validator_subset() {
     assert_eq!(subset, (expected_list, expected_hash_short));
 }
 
-#[cfg(feature = "serde")]
+#[test]
+fn validator_set_duplicate_key_validity() {
+    use std::collections::BTreeSet;
+    use std::num::NonZeroU16;
+
+    const KEY_1: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const KEY_2: &str = "b3fe2cf2e598d9322cd61f7ae442c9318b8bcb6381d8f02f3af82743ce525e8c";
+    const KEY_3: &str = "56d25914d4c907af41044c079b37cbdd4e41d1cf9d01d56c57797dac60778e70";
+    const KEY_4: &str = "f62d4118e05d5fb57b37c17a4fc641a865c4133437cbfa35812cc5d1e6db85f1";
+
+    fn description(public_key: &str, weight: u64) -> ValidatorDescription {
+        ValidatorDescription {
+            public_key: public_key.parse().unwrap(),
+            weight,
+            adnl_addr: None,
+            mc_seqno_since: 0,
+            prev_total_weight: 0,
+        }
+    }
+
+    fn set(list: Vec<ValidatorDescription>, total_weight: u64) -> ValidatorSet {
+        ValidatorSet {
+            utime_since: 1,
+            utime_until: 2,
+            main: NonZeroU16::new(list.len() as u16).unwrap(),
+            total_weight,
+            list,
+        }
+    }
+
+    fn authenticated_roundtrip(value: &ValidatorSet) -> Cell {
+        let encoded_cell = CellBuilder::build_from(value).expect("build validator-set cell");
+        let expected_hash = *encoded_cell.repr_hash();
+        let boc = Boc::encode(&encoded_cell);
+        let decoded_cell = Boc::decode(&boc).expect("decode validator-set BOC");
+        assert_eq!(*decoded_cell.repr_hash(), expected_hash);
+        decoded_cell
+    }
+
+    let distinct = set(
+        vec![
+            description(KEY_1, 4),
+            description(KEY_4, 1),
+            description(KEY_2, 1),
+            description(KEY_3, 1),
+        ],
+        7,
+    );
+    let distinct = ValidatorSet::validate_cell(&authenticated_roundtrip(&distinct))
+        .expect("distinct validator keys must remain admissible");
+    let (distinct_subset, _) = distinct
+        .compute_mc_subset_indexed(0, false)
+        .expect("distinct subset");
+    assert_eq!(distinct_subset.len(), 4);
+    assert_eq!(
+        distinct_subset
+            .iter()
+            .map(|item| item.desc.public_key.0)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        4
+    );
+
+    let malformed_weight = set(
+        vec![
+            description(KEY_1, 4),
+            description(KEY_4, 1),
+            description(KEY_2, 1),
+        ],
+        7,
+    );
+    assert!(
+        authenticated_roundtrip(&malformed_weight)
+            .parse::<ValidatorSet>()
+            .is_err(),
+        "the existing serialized-total weight check must remain active"
+    );
+
+    let duplicate = set(
+        vec![
+            description(KEY_1, 4),
+            description(KEY_1, 1),
+            description(KEY_2, 1),
+            description(KEY_3, 1),
+        ],
+        7,
+    );
+    let duplicate_cell = authenticated_roundtrip(&duplicate);
+    assert!(duplicate_cell.parse::<ValidatorSet>().is_ok());
+    assert!(ValidatorSet::validate_cell(&duplicate_cell).is_err());
+
+    #[cfg(feature = "serde")]
+    {
+        let duplicate_json = serde_json::to_string(&duplicate).expect("serialize duplicate set");
+        assert!(
+            serde_json::from_str::<ValidatorSet>(&duplicate_json).is_ok(),
+            "serde decoding retains upstream acceptance"
+        );
+    }
+}
+
+#[test]
+fn validator_set_weak_key_validity() {
+    use std::num::NonZeroU16;
+
+    use crate::models::Signature;
+
+    const IDENTITY: [u8; 32] = [
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0,
+    ];
+    const RFC_PUBLIC_KEY: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const RFC_SIGNATURE: &str = concat!(
+        "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155",
+        "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+    );
+
+    fn description(public_key: [u8; 32]) -> ValidatorDescription {
+        ValidatorDescription {
+            public_key: HashBytes(public_key),
+            weight: 1,
+            adnl_addr: None,
+            mc_seqno_since: 0,
+            prev_total_weight: 0,
+        }
+    }
+
+    fn set(public_key: [u8; 32]) -> ValidatorSet {
+        ValidatorSet {
+            utime_since: 1,
+            utime_until: 2,
+            main: NonZeroU16::MIN,
+            total_weight: 1,
+            list: vec![description(public_key)],
+        }
+    }
+
+    fn authenticated_roundtrip(value: &ValidatorSet) -> Cell {
+        let encoded_cell = CellBuilder::build_from(value).expect("build validator-set cell");
+        let expected_hash = *encoded_cell.repr_hash();
+        let boc = Boc::encode(&encoded_cell);
+        let decoded_cell = Boc::decode(&boc).expect("decode validator-set BOC");
+        assert_eq!(*decoded_cell.repr_hash(), expected_hash);
+        decoded_cell
+    }
+
+    for weak_key in [IDENTITY, [0; 32]] {
+        let weak_set = set(weak_key);
+        let cell = authenticated_roundtrip(&weak_set);
+        assert!(cell.parse::<ValidatorSet>().is_ok());
+        assert!(ValidatorSet::validate_cell(&cell).is_err());
+
+        #[cfg(feature = "serde")]
+        {
+            let json = serde_json::to_string(&weak_set).expect("serialize weak validator set");
+            assert!(
+                serde_json::from_str::<ValidatorSet>(&json).is_ok(),
+                "serde decoding retains upstream acceptance"
+            );
+        }
+    }
+
+    let rfc_public_key: HashBytes = RFC_PUBLIC_KEY.parse().unwrap();
+    let strong_set = set(rfc_public_key.0);
+    authenticated_roundtrip(&strong_set)
+        .parse::<ValidatorSet>()
+        .expect("strong validator key must remain admissible");
+    assert!(strong_set.validate().is_ok());
+
+    let mut zero_weight = strong_set.clone();
+    zero_weight.list[0].weight = 0;
+    zero_weight.total_weight = 0;
+    assert!(zero_weight.validate().is_err());
+
+    let mut inconsistent_main = strong_set.clone();
+    inconsistent_main.main = NonZeroU16::new(2).unwrap();
+    assert!(inconsistent_main.validate().is_err());
+
+    #[cfg(feature = "serde")]
+    {
+        let json = serde_json::to_string(&strong_set).expect("serialize strong validator set");
+        serde_json::from_str::<ValidatorSet>(&json)
+            .expect("serde strong validator key must remain admissible");
+    }
+
+    let mut forged_signature = [0; 64];
+    forged_signature[..32].copy_from_slice(&IDENTITY);
+    assert!(
+        !description(IDENTITY).verify_signature(b"arbitrary-message", &Signature(forged_signature))
+    );
+
+    let mut rfc_signature = [0; 64];
+    hex::decode_to_slice(RFC_SIGNATURE, &mut rfc_signature).unwrap();
+    assert!(description(rfc_public_key.0).verify_signature(b"", &Signature(rfc_signature)));
+}
+
+#[test]
+fn validator_set_validity_checks_dictionary_cardinality() {
+    use crate::dict::build_dict_from_sorted_iter;
+
+    let key = HashBytes(
+        hex::decode("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+            .unwrap()
+            .try_into()
+            .unwrap(),
+    );
+    let description = ValidatorDescription {
+        public_key: key,
+        weight: 1,
+        adnl_addr: None,
+        mc_seqno_since: 0,
+        prev_total_weight: 0,
+    };
+    let validators = build_dict_from_sorted_iter(
+        [(0u16, &description), (1u16, &description)],
+        Cell::empty_context(),
+    )
+    .unwrap();
+    let mut builder = CellBuilder::new();
+    builder.store_u8(0x12).unwrap();
+    builder.store_u32(1).unwrap();
+    builder.store_u32(2).unwrap();
+    builder.store_u16(1).unwrap();
+    builder.store_u16(1).unwrap();
+    builder.store_u64(1).unwrap();
+    validators
+        .store_into(&mut builder, Cell::empty_context())
+        .unwrap();
+    let cell = builder.build().unwrap();
+    assert!(cell.parse::<ValidatorSet>().is_ok());
+    assert!(ValidatorSet::validate_cell(&cell).is_err());
+}
+
+#[cfg(all(feature = "serde", not(feature = "tycho")))]
 #[test]
 fn serde() {
     fn check_config(data: &[u8]) {
