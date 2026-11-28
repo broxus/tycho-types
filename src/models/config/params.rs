@@ -1218,6 +1218,79 @@ impl ValidatorSet {
     const TAG_V1: u8 = 0x11;
     const TAG_V2: u8 = 0x12;
 
+    fn has_unique_public_keys(list: &[ValidatorDescription]) -> bool {
+        let mut public_keys = ahash::HashSet::default();
+        list.iter()
+            .all(|validator| public_keys.insert(validator.public_key))
+    }
+
+    fn has_strict_public_keys(list: &[ValidatorDescription]) -> bool {
+        list.iter().all(|validator| {
+            ed25519::PublicKey::from_bytes_strict(validator.public_key.0).is_some()
+        })
+    }
+
+    /// Checks invariants required before admitting a validator set into chain config.
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.list.is_empty()
+            || self.list.len() > u16::MAX as usize
+            || self.main.get() as usize > self.list.len()
+            || self.main.get() > 253
+            || !Self::has_unique_public_keys(&self.list)
+            || !Self::has_strict_public_keys(&self.list)
+        {
+            return Err(Error::InvalidData);
+        }
+
+        let mut weight = 0u64;
+        for validator in &self.list {
+            if validator.prev_total_weight != weight {
+                return Err(Error::InvalidData);
+            }
+            weight = weight
+                .checked_add(validator.weight)
+                .ok_or(Error::InvalidData)?;
+        }
+        if weight == 0 || weight != self.total_weight {
+            return Err(Error::InvalidData);
+        }
+        Ok(())
+    }
+
+    /// Checks the original dictionary as well as the decoded set. Ordinary decoding
+    /// deliberately retains its historical, lenient behaviour.
+    pub fn validate_cell(cell: &Cell) -> Result<Self, Error> {
+        let mut slice = cell.as_slice()?;
+        let tag = slice.load_u8()?;
+        let _since = slice.load_u32()?;
+        let _until = slice.load_u32()?;
+        let total = slice.load_u16()? as usize;
+        let _main = slice.load_u16()?;
+        let count = match tag {
+            Self::TAG_V1 => {
+                let dict = Dict::<u16, ValidatorDescription>::load_from_root_ext(
+                    &mut slice,
+                    Cell::empty_context(),
+                )?;
+                dict.iter()
+                    .try_fold(0usize, |n, item| item.map(|_| n + 1))?
+            }
+            Self::TAG_V2 => {
+                let _weight = slice.load_u64()?;
+                let dict = Dict::<u16, ValidatorDescription>::load_from(&mut slice)?;
+                dict.iter()
+                    .try_fold(0usize, |n, item| item.map(|_| n + 1))?
+            }
+            _ => return Err(Error::InvalidTag),
+        };
+        if count != total {
+            return Err(Error::InvalidData);
+        }
+        let set = cell.parse::<Self>()?;
+        set.validate()?;
+        Ok(set)
+    }
+
     /// Computes a validator subset using a zero seed.
     #[cfg(not(feature = "tycho"))]
     pub fn compute_subset(
@@ -1542,7 +1615,6 @@ impl<'de> serde::Deserialize<'de> for ValidatorSet {
         if parsed.list.is_empty() {
             return Err(Error::custom("empty validators list"));
         }
-
         let mut result = Self {
             utime_since: parsed.utime_since,
             utime_until: parsed.utime_until,
@@ -1597,8 +1669,8 @@ impl ValidatorDescription {
 
     /// Verifies message signature and current public key.
     pub fn verify_signature(&self, data: &[u8], signature: &Signature) -> bool {
-        if let Some(public_key) = ed25519::PublicKey::from_bytes(self.public_key.0) {
-            public_key.verify_raw(data, signature.as_ref())
+        if let Some(public_key) = ed25519::PublicKey::from_bytes_strict(self.public_key.0) {
+            public_key.verify_raw_strict(data, signature.as_ref())
         } else {
             false
         }

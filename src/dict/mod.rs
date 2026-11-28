@@ -496,7 +496,10 @@ fn rebuild_aug_dict_from_stack(
         let last_data_slice = ok!(last.data.as_slice());
         let last_label = ok!(read_label(&mut last_data_slice.clone(), last.key_bit_len));
 
-        let child_key_bit_len = last.key_bit_len - last_label.size_bits() - 1;
+        let child_key_bit_len = match last.key_bit_len.checked_sub(last_label.size_bits() + 1) {
+            Some(bits) => bits,
+            None => return Err(Error::CellUnderflow),
+        };
 
         let left_slice = &mut left.as_slice()?;
         let right_slice = &mut right.as_slice()?;
@@ -656,7 +659,7 @@ fn write_label_parts(
 fn read_label<'a>(label: &mut CellSlice<'a>, key_bit_len: u16) -> Result<CellSlice<'a>, Error> {
     let bits_for_len = (16 - key_bit_len.leading_zeros()) as u16;
 
-    if bits_for_len == 0 && label.is_data_empty() {
+    let result = if bits_for_len == 0 && label.is_data_empty() {
         Ok(label.get_prefix(0, 0))
     } else if !ok!(label.load_bit()) {
         read_hml_short(label)
@@ -664,7 +667,12 @@ fn read_label<'a>(label: &mut CellSlice<'a>, key_bit_len: u16) -> Result<CellSli
         read_hml_long(label, bits_for_len)
     } else {
         read_hml_same(label, bits_for_len)
+    };
+    let result = ok!(result);
+    if result.size_bits() > key_bit_len {
+        return Err(Error::CellUnderflow);
     }
+    Ok(result)
 }
 
 fn write_hml_empty(label: &mut CellBuilder) -> Result<(), Error> {
@@ -761,6 +769,52 @@ impl From<bool> for Branch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_label_longer_than_key_in_all_operations() -> anyhow::Result<()> {
+        let root = CellBuilder::from_raw_data(&[0xdf, 0xf2], 16)?.build()?;
+        let dict = RawDict::<8>::from(Some(root));
+        let mut key_builder = CellBuilder::new();
+        key_builder.store_u8(0)?;
+        let key = key_builder.build()?;
+        let key = key.as_slice()?;
+
+        assert_eq!(dict.get(key).unwrap_err(), Error::CellUnderflow);
+        assert_eq!(dict.contains_key(key).unwrap_err(), Error::CellUnderflow);
+        assert_eq!(
+            dict.get_or_next_owned(key, false).unwrap_err(),
+            Error::CellUnderflow
+        );
+        let mut mutable = dict.clone();
+        assert_eq!(mutable.remove(key).unwrap_err(), Error::CellUnderflow);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_fork_label_without_branch_bit_during_aug_rebuild() -> anyhow::Result<()> {
+        let key = CellBuilder::build_from(0u8)?;
+        let leaf = build_cell(|b| b.store_zeros(2));
+        let fork = build_cell(|b| {
+            write_label(&key.as_slice()?, 8, b)?;
+            b.store_reference(leaf.clone())?;
+            b.store_reference(leaf.clone())
+        });
+        let segment = Segment {
+            data: fork.as_ref(),
+            next_branch: Branch::Left,
+            key_bit_len: 8,
+        };
+        assert_eq!(
+            rebuild_aug_dict_from_stack(
+                vec![segment],
+                leaf,
+                |_, _, _, _| Ok(()),
+                Cell::empty_context(),
+            ),
+            Err(Error::CellUnderflow)
+        );
+        Ok(())
+    }
 
     fn build_cell<F: FnOnce(&mut CellBuilder) -> Result<(), Error>>(f: F) -> Cell {
         let mut builder = CellBuilder::new();

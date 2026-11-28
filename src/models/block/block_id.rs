@@ -315,7 +315,7 @@ impl ShardIdent {
         let ancestor_tag = self.prefix_tag();
         let shard_tag = shard.prefix_tag();
         ancestor_tag >= shard_tag
-            && ((self.prefix ^ shard.prefix) & (self.prefix_tag_mask() << 1)) == 0
+            && ((self.prefix ^ shard.prefix) & ((!ancestor_tag + 1) << 1)) == 0
     }
 
     /// Returns `true` if the current shard is the direct parent of the specified shard.
@@ -492,7 +492,7 @@ impl<'a> Load<'a> for ShardIdent {
         let tag = 1u64 << (63 - prefix_len);
         let prefix = (prefix_without_tag & (!tag + 1)) | tag;
 
-        Ok(Self { workchain, prefix })
+        Self::new(workchain, prefix).ok_or(Error::InvalidData)
     }
 }
 
@@ -576,4 +576,33 @@ impl<'de> serde::Deserialize<'de> for ShardIdent {
             ShardIdent::new(workchain, prefix).ok_or_else(|| Error::custom("invalid shard prefix"))
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_shards_are_not_ancestors() {
+        let left = ShardIdent::new(0, 0xe000_0000_0000_0000).unwrap();
+        let right = ShardIdent::new(0, 0x6000_0000_0000_0000).unwrap();
+        assert!(!left.is_ancestor_of(&right));
+        assert!(!right.is_ancestor_of(&left));
+        assert!(ShardIdent::BASECHAIN.is_ancestor_of(&left));
+    }
+
+    #[test]
+    fn rejects_nonfull_masterchain_shard_on_load() -> anyhow::Result<()> {
+        let mut builder = CellBuilder::new();
+        builder.store_u8(1)?;
+        builder.store_u32(u32::MAX)?;
+        builder.store_u64(0)?;
+        let cell = builder.build()?;
+        assert_eq!(
+            ShardIdent::load_from(&mut cell.as_slice()?),
+            Err(Error::InvalidData)
+        );
+        Ok(())
+    }
+
 }

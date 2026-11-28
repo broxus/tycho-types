@@ -303,14 +303,21 @@ impl CellSliceRange {
     ///
     /// The following must be true:
     /// - cell is not pruned
-    /// - range is in cell bounds
     pub fn apply_allow_exotic<T>(self, cell: &T) -> CellSlice<'_>
     where
         T: AsRef<DynCell> + ?Sized,
     {
+        let cell = cell.as_ref();
+        let bits_end = std::cmp::min(self.bits_end, cell.bit_len());
+        let refs_end = std::cmp::min(self.refs_end, cell.reference_count());
         CellSlice {
-            range: self,
-            cell: cell.as_ref(),
+            range: CellSliceRange {
+                bits_start: std::cmp::min(self.bits_start, bits_end),
+                bits_end,
+                refs_start: std::cmp::min(self.refs_start, refs_end),
+                refs_end,
+            },
+            cell,
         }
     }
 
@@ -367,13 +374,15 @@ impl CellSliceRange {
 
     /// Returns true if the slice contains at least `bits` and `refs`.
     pub const fn has_remaining(&self, bits: u16, refs: u8) -> bool {
-        self.bits_start + bits <= self.bits_end && self.refs_start + refs <= self.refs_end
+        self.bits_start as u32 + bits as u32 <= self.bits_end as u32
+            && self.refs_start as u16 + refs as u16 <= self.refs_end as u16
     }
 
     /// Tries to advance the start of data and refs windows.
     pub fn skip_first(&mut self, bits: u16, refs: u8) -> Result<(), Error> {
         if unlikely(
-            self.bits_start + bits > self.bits_end || self.refs_start + refs > self.refs_end,
+            self.bits_start as u32 + bits as u32 > self.bits_end as u32
+                || self.refs_start as u16 + refs as u16 > self.refs_end as u16,
         ) {
             return Err(Error::CellUnderflow);
         }
@@ -386,7 +395,8 @@ impl CellSliceRange {
     /// Leaves only the first `bits` and `refs` in the slice.
     pub fn only_first(&mut self, bits: u16, refs: u8) -> Result<(), Error> {
         if unlikely(
-            self.bits_start + bits > self.bits_end || self.refs_start + refs > self.refs_end,
+            self.bits_start as u32 + bits as u32 > self.bits_end as u32
+                || self.refs_start as u16 + refs as u16 > self.refs_end as u16,
         ) {
             return Err(Error::CellUnderflow);
         }
@@ -399,7 +409,8 @@ impl CellSliceRange {
     /// Removes the last `bits` and `refs` from the slice.
     pub fn skip_last(&mut self, bits: u16, refs: u8) -> Result<(), Error> {
         if unlikely(
-            self.bits_start + bits > self.bits_end || self.refs_start + refs > self.refs_end,
+            self.bits_start as u32 + bits as u32 > self.bits_end as u32
+                || self.refs_start as u16 + refs as u16 > self.refs_end as u16,
         ) {
             return Err(Error::CellUnderflow);
         }
@@ -412,7 +423,8 @@ impl CellSliceRange {
     /// Leaves only the last `bits` and `refs` in the slice.
     pub fn only_last(&mut self, bits: u16, refs: u8) -> Result<(), Error> {
         if unlikely(
-            self.bits_start + bits > self.bits_end || self.refs_start + refs > self.refs_end,
+            self.bits_start as u32 + bits as u32 > self.bits_end as u32
+                || self.refs_start as u16 + refs as u16 > self.refs_end as u16,
         ) {
             return Err(Error::CellUnderflow);
         }
@@ -427,7 +439,8 @@ impl CellSliceRange {
     #[must_use = "use `skip_first` if you don't need the result"]
     pub fn split_prefix(&mut self, bits: u16, refs: u8) -> Result<Self, Error> {
         if unlikely(
-            self.bits_start + bits > self.bits_end || self.refs_start + refs > self.refs_end,
+            self.bits_start as u32 + bits as u32 > self.bits_end as u32
+                || self.refs_start as u16 + refs as u16 > self.refs_end as u16,
         ) {
             return Err(Error::CellUnderflow);
         }
@@ -444,7 +457,8 @@ impl CellSliceRange {
     #[must_use = "use `skip_last` if you don't need the result"]
     pub fn split_suffix(&mut self, bits: u16, refs: u8) -> Result<Self, Error> {
         if unlikely(
-            self.bits_start + bits > self.bits_end || self.refs_start + refs > self.refs_end,
+            self.bits_start as u32 + bits as u32 > self.bits_end as u32
+                || self.refs_start as u16 + refs as u16 > self.refs_end as u16,
         ) {
             return Err(Error::CellUnderflow);
         }
@@ -462,9 +476,11 @@ impl CellSliceRange {
     pub fn get_prefix(&self, bits: u16, refs: u8) -> Self {
         Self {
             bits_start: self.bits_start,
-            bits_end: std::cmp::min(self.bits_start + bits, self.bits_end),
+            bits_end: std::cmp::min(self.bits_start as u32 + bits as u32, self.bits_end as u32)
+                as u16,
             refs_start: self.refs_start,
-            refs_end: std::cmp::min(self.refs_start + refs, self.refs_end),
+            refs_end: std::cmp::min(self.refs_start as u16 + refs as u16, self.refs_end as u16)
+                as u8,
         }
     }
 
@@ -1161,7 +1177,7 @@ impl<'a> CellSlice<'a> {
 
     /// Tries to read the bit at the specified offset (relative to the current bits window).
     pub fn get_bit(&self, offset: u16) -> Result<bool, Error> {
-        if self.range.bits_start + offset < self.range.bits_end {
+        if u32::from(self.range.bits_start) + u32::from(offset) < u32::from(self.range.bits_end) {
             let index = self.range.bits_start + offset;
             if let Some(byte) = self.cell.data().get((index / 8) as usize) {
                 return Ok((byte >> (7 - index % 8)) & 1 != 0);
@@ -1196,7 +1212,7 @@ impl<'a> CellSlice<'a> {
 
     /// Reads `u16` starting from the `offset`.
     pub fn get_u16(&self, offset: u16) -> Result<u16, Error> {
-        if self.range.bits_start + offset + 16 <= self.range.bits_end {
+        if self.range.bits_start as u32 + offset as u32 + 16 <= self.range.bits_end as u32 {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1246,7 +1262,7 @@ impl<'a> CellSlice<'a> {
 
     /// Reads `u32` starting from the `offset`.
     pub fn get_u32(&self, offset: u16) -> Result<u32, Error> {
-        if self.range.bits_start + offset + 32 <= self.range.bits_end {
+        if self.range.bits_start as u32 + offset as u32 + 32 <= self.range.bits_end as u32 {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1296,7 +1312,7 @@ impl<'a> CellSlice<'a> {
 
     /// Reads `u64` starting from the `offset`.
     pub fn get_u64(&self, offset: u16) -> Result<u64, Error> {
-        if self.range.bits_start + offset + 64 <= self.range.bits_end {
+        if self.range.bits_start as u32 + offset as u32 + 64 <= self.range.bits_end as u32 {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1343,7 +1359,7 @@ impl<'a> CellSlice<'a> {
 
     /// Reads `u128` starting from the `offset`.
     pub fn get_u128(&self, offset: u16) -> Result<u128, Error> {
-        if self.range.bits_start + offset + 128 <= self.range.bits_end {
+        if self.range.bits_start as u32 + offset as u32 + 128 <= self.range.bits_end as u32 {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1386,7 +1402,7 @@ impl<'a> CellSlice<'a> {
 
     /// Reads 32 bytes starting from the `offset`.
     pub fn get_u256(&self, offset: u16) -> Result<HashBytes, Error> {
-        if self.range.bits_start + offset + 256 <= self.range.bits_end {
+        if self.range.bits_start as u32 + offset as u32 + 256 <= self.range.bits_end as u32 {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1452,7 +1468,10 @@ impl<'a> CellSlice<'a> {
             return Ok(0);
         }
 
-        if bits <= 8 && self.range.bits_start + offset + bits <= self.range.bits_end {
+        if bits <= 8
+            && self.range.bits_start as u32 + offset as u32 + bits as u32
+                <= self.range.bits_end as u32
+        {
             let index = self.range.bits_start + offset;
 
             let r = index % 8;
@@ -1506,7 +1525,10 @@ impl<'a> CellSlice<'a> {
             return Ok(0);
         }
 
-        if bits <= 64 && self.range.bits_start + offset + bits <= self.range.bits_end {
+        if bits <= 64
+            && self.range.bits_start as u32 + offset as u32 + bits as u32
+                <= self.range.bits_end as u32
+        {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1645,7 +1667,8 @@ impl<'a> CellSlice<'a> {
             return Ok(&mut target[..0]);
         }
 
-        if self.range.bits_start + bits <= self.range.bits_end {
+        if self.range.bits_start as u32 + offset as u32 + bits as u32 <= self.range.bits_end as u32
+        {
             let index = self.range.bits_start + offset;
             let data = self.cell.data();
             let data_len = data.len();
@@ -1670,7 +1693,7 @@ impl<'a> CellSlice<'a> {
                     std::ptr::copy_nonoverlapping(data_ptr, target_ptr, target_len);
                 } else if r != 0 {
                     let byte_len = (bits + r).div_ceil(8) as usize - 1;
-                    if q + byte_len > data_len {
+                    if q + byte_len >= data_len {
                         return Err(Error::CellUnderflow);
                     }
 
@@ -1742,8 +1765,9 @@ impl<'a> CellSlice<'a> {
 
     /// Returns a reference to the Nth child cell (relative to this slice's refs window).
     pub fn get_reference(&self, index: u8) -> Result<&'a DynCell, Error> {
-        if self.range.refs_start + index < self.range.refs_end
-            && let Some(cell) = self.cell.reference(self.range.refs_start + index)
+        let absolute_index = self.range.refs_start as u16 + index as u16;
+        if absolute_index < self.range.refs_end as u16
+            && let Some(cell) = self.cell.reference(absolute_index as u8)
         {
             return Ok(cell);
         }
@@ -1752,8 +1776,9 @@ impl<'a> CellSlice<'a> {
 
     /// Returns the Nth child cell (relative to this slice's refs window).
     pub fn get_reference_cloned(&self, index: u8) -> Result<Cell, Error> {
-        if self.range.refs_start + index < self.range.refs_end
-            && let Some(cell) = self.cell.reference_cloned(self.range.refs_start + index)
+        let absolute_index = self.range.refs_start as u16 + index as u16;
+        if absolute_index < self.range.refs_end as u16
+            && let Some(cell) = self.cell.reference_cloned(absolute_index as u8)
         {
             return Ok(cell);
         }
@@ -1763,8 +1788,9 @@ impl<'a> CellSlice<'a> {
     /// Tries to load the specified child cell as slice.
     /// Returns an error if the loaded cell is absent or is pruned.
     pub fn get_reference_as_slice(&self, index: u8) -> Result<CellSlice<'a>, Error> {
-        if self.range.refs_start + index < self.range.refs_end {
-            let Some(cell) = self.cell.reference(self.range.refs_start + index) else {
+        let absolute_index = self.range.refs_start as u16 + index as u16;
+        if absolute_index < self.range.refs_end as u16 {
+            let Some(cell) = self.cell.reference(absolute_index as u8) else {
                 return Err(Error::CellUnderflow);
             };
 
@@ -1992,7 +2018,7 @@ unsafe fn bits_memscan(data: &[u8], mut offset: u16, bit_count: u16, cmp_to: boo
         if bit_count == 0 {
             return 0;
         }
-        debug_assert!((offset + bit_count + 7) as usize / 8 <= data.len());
+        debug_assert!((offset as usize + bit_count as usize + 7) / 8 <= data.len());
 
         let xor_value = cmp_to as u8 * u8::MAX;
 
@@ -2069,11 +2095,13 @@ unsafe fn bits_memscan_rev(data: &[u8], mut offset: u16, mut bit_count: u16, cmp
         if bit_count == 0 {
             return 0;
         }
-        debug_assert!((offset + bit_count + 7) as usize / 8 <= data.len());
+        debug_assert!((offset as usize + bit_count as usize + 7) / 8 <= data.len());
 
         let xor_value = cmp_to as u8 * u8::MAX;
-        let mut ptr = data.as_ptr().add((offset + bit_count) as usize >> 3);
-        offset = (offset + bit_count) & 0b111;
+        let mut ptr = data
+            .as_ptr()
+            .add((offset as usize + bit_count as usize) >> 3);
+        offset = ((offset as u32 + bit_count as u32) & 0b111) as u16;
 
         let mut res = offset;
         if offset > 0 {
@@ -2127,6 +2155,72 @@ unsafe fn bits_memscan_rev(data: &[u8], mut offset: u16, mut bit_count: u16, cmp
 mod tests {
     use crate::error::Error;
     use crate::prelude::*;
+
+    #[test]
+    fn oversized_slice_offsets_do_not_wrap() -> anyhow::Result<()> {
+        let cell = build_cell(|b| b.store_zeros(32));
+        let mut range = CellSliceRange::full(cell.as_ref());
+        range.skip_first(1, 0)?;
+        assert!(!range.has_remaining(u16::MAX, 0));
+        assert_eq!(range.skip_first(u16::MAX, 0), Err(Error::CellUnderflow));
+        assert_eq!(range.only_first(u16::MAX, 0), Err(Error::CellUnderflow));
+        assert_eq!(range.skip_first(0, u8::MAX), Err(Error::CellUnderflow));
+        assert_eq!(range.offset_bits(), 1);
+
+        let slice = range.apply(cell.as_ref())?;
+        assert_eq!(slice.get_uint(u16::MAX, 8), Err(Error::CellUnderflow));
+        assert_eq!(slice.get_u16(u16::MAX), Err(Error::CellUnderflow));
+        let full = build_cell(|b| b.store_zeros(1023));
+        assert_eq!(
+            full.as_slice()?.get_uint(u16::MAX, 64),
+            Err(Error::CellUnderflow)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn get_raw_respects_slice_window() -> anyhow::Result<()> {
+        let cell = build_cell(|b| b.store_u16(0x8081));
+        let mut range = CellSliceRange::full(cell.as_ref());
+        range.only_first(8, 0)?;
+        let slice = range.apply(cell.as_ref())?;
+        let mut target = [0u8; 1];
+        assert_eq!(slice.get_raw(0, &mut target, 8)?, &[0x80]);
+        assert_eq!(slice.get_raw(8, &mut target, 8), Err(Error::CellUnderflow));
+        Ok(())
+    }
+
+    #[test]
+    fn get_raw_rejects_missing_next_byte() -> anyhow::Result<()> {
+        let cell = build_cell(|b| b.store_u8(0xff));
+        let slice = CellSlice {
+            range: CellSliceRange {
+                bits_start: 7,
+                bits_end: 15,
+                refs_start: 0,
+                refs_end: 0,
+            },
+            cell: cell.as_ref(),
+        };
+        let mut target = [0u8; 1];
+        assert_eq!(slice.get_raw(0, &mut target, 8), Err(Error::CellUnderflow));
+        Ok(())
+    }
+
+    #[test]
+    fn apply_allow_exotic_clamps_range_before_prefix_read() -> anyhow::Result<()> {
+        let large = build_cell(|b| b.store_ones(1023));
+        let small = build_cell(|b| b.store_u8(0xff));
+        let slice = CellSliceRange::full(large.as_ref()).apply_allow_exotic(small.as_ref());
+        assert_eq!(slice.size_bits(), 8);
+        assert_eq!(
+            slice
+                .longest_common_data_prefix(&large.as_slice()?)
+                .size_bits(),
+            8
+        );
+        Ok(())
+    }
 
     fn build_cell<F: FnOnce(&mut CellBuilder) -> Result<(), Error>>(f: F) -> Cell {
         let mut builder = CellBuilder::new();

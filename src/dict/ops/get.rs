@@ -149,9 +149,10 @@ pub fn dict_get_subdict<'a: 'b, 'b, 'c: 'a>(
             };
 
             // Try to find the required root
+            let mut remaining_key_bits = key_bit_len;
             let subtree = loop {
                 // Read the key part written in the current edge
-                let label = &mut ok!(read_label(&mut data, prefix.size_bits()));
+                let label = &mut ok!(read_label(&mut data, remaining_key_bits));
                 let lcp = prefix.longest_common_data_prefix(label);
                 match lcp.size_bits().cmp(&prefix.size_bits()) {
                     std::cmp::Ordering::Equal => {
@@ -175,6 +176,7 @@ pub fn dict_get_subdict<'a: 'b, 'b, 'c: 'a>(
                             Ok(bit) => Branch::from(bit),
                             Err(e) => return Err(e),
                         };
+                        remaining_key_bits -= label.size_bits() + 1;
 
                         let child = match data.cell().reference(next_branch as u8) {
                             // TODO: change mode to `LoadMode::UseGas` if copy-on-write for libraries is not ok

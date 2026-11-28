@@ -1677,6 +1677,39 @@ mod tests {
     }
 
     #[test]
+    fn subdict_accepts_label_longer_than_search_prefix() -> anyhow::Result<()> {
+        fn check<const N: u16>(
+            keys: [u16; 2],
+            prefix: u16,
+            prefix_bits: u16,
+            tag: u64,
+        ) -> anyhow::Result<()> {
+            let mut dict = RawDict::<N>::new();
+            for key in keys {
+                let mut builder = CellBuilder::new();
+                builder.store_uint(key as u64, N)?;
+                dict.add(builder.as_data_slice(), key)?;
+            }
+
+            let mut prefix_builder = CellBuilder::new();
+            prefix_builder.store_uint(prefix as u64, prefix_bits)?;
+            let prefix = prefix_builder.as_data_slice();
+            assert_eq!(
+                dict.root().as_ref().unwrap().as_slice()?.get_uint(0, 2)?,
+                tag
+            );
+            assert!(dict.get_subdict(prefix, Cell::empty_context())?.is_some());
+            Ok(())
+        }
+
+        // The root labels use short, long, and same encodings respectively.
+        check::<8>([0x40, 0x5f], 0b01, 2, 0b01)?;
+        check::<16>([0x4000, 0x4001], 0b01, 2, 0b10)?;
+        check::<8>([0x00, 0x01], 0, 1, 0b11)?;
+        Ok(())
+    }
+
+    #[test]
     fn dict_get() -> anyhow::Result<()> {
         let boc = Boc::decode_base64(
             "te6ccgECOwEAASoAAQHAAQIBIBACAgEgAwMCASAEBAIBIAUFAgEgBgYCASAHBwIBIAgIAgEgCQkCASAoCgIBIAsZAgEgDBsCASArDQIBIA4fAgEgLQ8CASAuIQIBIBERAgEgEhICASATEwIBIBQUAgEgFRUCASAWFgIBIBcXAgEgKBgCASAaGQIBIBsbAgEgHRsCASAcHAIBIB8fAgEgKx4CASAiHwIBICAgAgEgISECASAlJQIBIC0jAgEgLiQCASAvJQIBIDMmAgFiNicCAUg4OAIBICkpAgEgKioCASArKwIBICwsAgEgLS0CASAuLgIBIC8vAgEgMzACAWI2MQIBIDcyAAnWAAAmbwIBIDQ0AgEgNTUCASA2NgIBIDc3AgEgODgCASA5OQIBIDo6AAnQAAAmbw==",

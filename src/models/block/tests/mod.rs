@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+#[cfg(not(feature = "tycho"))]
 use std::collections::HashMap;
 
 use super::*;
@@ -7,6 +9,50 @@ fn serialize_any<T: Store>(data: T) -> Cell {
     CellBuilder::build_from(data).unwrap()
 }
 
+fn extra_currency_collection(tokens: u128) -> CurrencyCollection {
+    CurrencyCollection {
+        tokens: crate::num::Tokens::new(tokens),
+        other: BTreeMap::from_iter([
+            (100, crate::num::VarUint248::new(123)),
+            (200, crate::num::VarUint248::new(456)),
+        ])
+        .try_into()
+        .unwrap(),
+    }
+}
+
+fn assert_value_flow_roundtrip(value_flow: ValueFlow) {
+    let cell = serialize_any(&value_flow);
+    assert_eq!(cell.parse::<ValueFlow>().unwrap(), value_flow);
+}
+
+#[test]
+fn value_flow_extra_currency_in_nested_fields_roundtrip() {
+    let extra = extra_currency_collection(1);
+    assert_value_flow_roundtrip(ValueFlow {
+        from_prev_block: extra.clone(),
+        minted: extra,
+        ..Default::default()
+    });
+}
+
+#[test]
+fn value_flow_extra_currency_in_fees_collected_roundtrip() {
+    assert_value_flow_roundtrip(ValueFlow {
+        fees_collected: extra_currency_collection(1),
+        ..Default::default()
+    });
+}
+
+#[test]
+fn value_flow_extra_currency_in_burned_roundtrip() {
+    assert_value_flow_roundtrip(ValueFlow {
+        burned: extra_currency_collection(1),
+        ..Default::default()
+    });
+}
+
+#[cfg(not(feature = "tycho"))]
 fn check_block(boc: &[u8], expected_shards: Option<Vec<ShardIdent>>) -> Cell {
     let boc = Boc::decode(boc).unwrap();
     let block = boc.parse::<Block>().unwrap();
@@ -105,6 +151,7 @@ fn check_block(boc: &[u8], expected_shards: Option<Vec<ShardIdent>>) -> Cell {
     boc
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn masterchain_block() {
     check_block(
@@ -113,6 +160,7 @@ fn masterchain_block() {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn masterchain_key_block() {
     check_block(
@@ -121,6 +169,7 @@ fn masterchain_key_block() {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn masterchain_block_with_shards() {
     check_block(
@@ -133,11 +182,13 @@ fn masterchain_block_with_shards() {
     );
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn shard_block_empty() {
     check_block(include_bytes!("empty_shard_block.boc"), None);
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn shard_block_with_messages() {
     check_block(include_bytes!("simple_shard_block.boc"), None);
@@ -313,6 +364,7 @@ fn shard_ident_store_load() {
     });
 }
 
+#[cfg(not(feature = "tycho"))]
 #[test]
 fn proof_for_masterchain_block() {
     let boc = Boc::decode(include_bytes!("mc_block_proof.boc")).unwrap();
@@ -420,15 +472,7 @@ fn block_with_tycho_updates_store_load() {
             },
         })
         .unwrap(),
-        state_update: Lazy::new(&MerkleUpdate {
-            old_hash: HashBytes::ZERO,
-            new_hash: HashBytes::ZERO,
-            old_depth: 182,
-            new_depth: 182,
-            old: Cell::empty_cell(),
-            new: Cell::empty_cell(),
-        })
-        .unwrap(),
+        state_update: Lazy::new(&MerkleUpdate::default()).unwrap(),
         extra: Lazy::new(&BlockExtra {
             in_msg_description: Lazy::new(&AugDict::new()).unwrap(),
             out_msg_description: Lazy::new(&AugDict::new()).unwrap(),
@@ -449,6 +493,10 @@ fn block_with_tycho_updates_store_load() {
 
     let decoded = cell.parse::<Block>().unwrap();
     assert_eq!(decoded, block);
+    assert_eq!(
+        decoded.load_state_update().unwrap(),
+        MerkleUpdate::default()
+    );
 
     assert_eq!(decoded.out_msg_queue_updates, OutMsgQueueUpdates {
         diff_hash: HashBytes::ZERO,
